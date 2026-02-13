@@ -1,0 +1,9 @@
+__pycache__/
+*.py[cod]
+.env
+.venv/
+venv/
+data/learning_history.json
+data/feedback_store.json
+*.pyc
+.DS_Store
