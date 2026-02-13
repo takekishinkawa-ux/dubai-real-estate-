@@ -12,6 +12,7 @@ from prompts import (
     EXTRACTION_PROMPT,
     MISSING_INFO_PROMPT,
     SALES_WRITING_PROMPT,
+    REFERENCE_MESSAGES,
     OUTPUT_TEMPLATES,
     DEFAULT_LEARNED_PREFERENCES,
 )
@@ -42,7 +43,7 @@ DEFAULTS = {
     "missing_info": None,
     "user_additions": {},
     "generated_output": "",
-    "selected_output_type": "full_sales_copy",
+    "selected_output_type": "email_template",
 }
 for key, val in DEFAULTS.items():
     if key not in st.session_state:
@@ -300,6 +301,7 @@ def render_generate_step():
     full_prompt = SALES_WRITING_PROMPT.format(
         property_data=json.dumps(property_data, ensure_ascii=False, indent=2),
         learned_preferences=learned,
+        reference_messages=REFERENCE_MESSAGES,
     )
     full_prompt += f"\n\n【出力指定】\n{template['prompt_suffix']}"
 
@@ -308,8 +310,8 @@ def render_generate_step():
     # Claude呼び出し
     result = call_claude(
         full_prompt,
-        system_prompt="あなたはドバイ不動産専門のトップセールスコピーライターです。日本語で出力してください。",
-        max_tokens=4096,
+        system_prompt="あなたはドバイ在住の日本人不動産エージェントです。参考メッセージの人格・口調を完全に憑依させ、まるで本人が書いたかのような自然なメッセージを日本語で作成してください。コピーライター的な作り物感は絶対に避けてください。",
+        max_tokens=6000,
         temperature=0.8,
     )
 
@@ -474,7 +476,7 @@ def render_guide_page():
 1. **ファクトシートを入力**
    - 複数ファイルを同時にアップロード可能（PDF、画像、Word、テキスト）
    - テキスト補足入力も併用可能
-   - 出力タイプ（フルコピー、SNS用、メール用など）を選択
+   - 出力タイプ（メール用、WhatsApp用）を選択
 
 2. **抽出情報を確認**
    - AIが自動的に物件情報を構造化して抽出
@@ -494,12 +496,8 @@ def render_guide_page():
 
 | タイプ | 用途 |
 |--------|------|
-| フルセールスコピー | 完全版のセールスライティング |
-| SNS投稿用 | Instagram/Facebook向け短文 |
-| メール配信用 | 見込み顧客向けメール |
-| ポータル掲載用 | 不動産サイト掲載用(日英) |
-| 投資家向けブリーフ | 投資判断用の簡潔サマリー |
-| WhatsApp送信用 | 顧客へのWhatsAppメッセージ(3パターン) |
+| メール配信用 | 顧客向けの詳しい物件紹介メール |
+| WhatsApp送信用 | WhatsAppで送る物件紹介メッセージ(3パターン) |
 
 ### 学習機能について
 
