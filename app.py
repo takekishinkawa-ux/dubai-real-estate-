@@ -6,7 +6,7 @@ Dubai Real Estate Sales Writing AI Tool
 import json
 import streamlit as st
 
-from pdf_parser import extract_text_from_pdf
+from pdf_parser import process_uploaded_file, SUPPORTED_EXTENSIONS
 from claude_client import call_claude, extract_json_from_response, update_learning_summary
 from prompts import (
     EXTRACTION_PROMPT,
@@ -37,6 +37,7 @@ st.set_page_config(
 DEFAULTS = {
     "step": "input",           # input -> review -> generate -> output
     "raw_text": "",
+    "uploaded_images": [],     # Claude Vision用の画像データリスト
     "extracted_data": None,
     "missing_info": None,
     "user_additions": {},
@@ -70,37 +71,56 @@ def render_sidebar():
 # --- ステップ1: 入力 ---
 def render_input_step():
     st.header("Step 1: ファクトシート / ブロシュアを入力")
-    st.markdown("デベロッパーからのファクトシートやブロシュアを入力してください。")
+    st.markdown("デベロッパーからのファクトシートやブロシュアを入力してください。複数ファイルを同時にアップロードできます。")
 
-    input_method = st.radio(
-        "入力方法を選択",
-        ["PDF アップロード", "テキスト貼り付け"],
-        horizontal=True,
+    supported_types = list(SUPPORTED_EXTENSIONS.keys())
+
+    # --- ファイルアップロード（複数対応）---
+    st.subheader("ファイルアップロード")
+    uploaded_files = st.file_uploader(
+        "ファイルを選択（複数可）",
+        type=supported_types,
+        accept_multiple_files=True,
+        help=f"対応形式: {', '.join(f'.{ext}' for ext in SUPPORTED_EXTENSIONS)}",
     )
 
-    raw_text = ""
+    all_texts = []
+    all_images = []
 
-    if input_method == "PDF アップロード":
-        uploaded = st.file_uploader(
-            "PDF ファイルをアップロード",
-            type=["pdf"],
-            help="ファクトシートやブロシュアのPDFを選択してください",
-        )
-        if uploaded:
-            with st.spinner("PDF を解析中..."):
-                raw_text = extract_text_from_pdf(uploaded)
-            if raw_text:
-                st.success(f"PDF から {len(raw_text)} 文字を抽出しました")
-                with st.expander("抽出テキストを確認", expanded=False):
-                    st.text_area("抽出結果", raw_text, height=200, disabled=True)
-            else:
-                st.warning("PDF からテキストを抽出できませんでした。テキスト貼り付けをお試しください。")
-    else:
-        raw_text = st.text_area(
-            "ファクトシートのテキストを貼り付け",
-            height=300,
-            placeholder="デベロッパーのファクトシートやブロシュアの内容をここに貼り付けてください...",
-        )
+    if uploaded_files:
+        with st.spinner(f"{len(uploaded_files)} 件のファイルを処理中..."):
+            for uf in uploaded_files:
+                result = process_uploaded_file(uf)
+
+                if result["success"]:
+                    if result["file_type"] == "image":
+                        all_images.append(result["image_data"])
+                        st.success(f"{result['filename']} - 画像を読み込みました（Claude Visionで解析します）")
+                    else:
+                        all_texts.append(f"=== {result['filename']} ===\n{result['text']}")
+                        st.success(f"{result['filename']} - {len(result['text'])} 文字を抽出")
+                else:
+                    st.warning(f"{result['filename']} - {result.get('error', '処理に失敗')}")
+
+        # 抽出テキストのプレビュー
+        if all_texts:
+            with st.expander(f"抽出テキストを確認（{len(all_texts)} ファイル）", expanded=False):
+                st.text_area("抽出結果", "\n\n".join(all_texts), height=200, disabled=True)
+        if all_images:
+            st.info(f"画像 {len(all_images)} 件: Claude Vision APIで直接解析します（ブロシュア画像に最適）")
+
+    # --- テキスト貼り付け（併用可能）---
+    st.subheader("テキスト補足入力（任意）")
+    extra_text = st.text_area(
+        "追加テキストを貼り付け",
+        height=150,
+        placeholder="ファイルに含まれない追加情報があればここに貼り付けてください（ファイルと併用可）...",
+    )
+    if extra_text:
+        all_texts.append(f"=== 手動入力テキスト ===\n{extra_text}")
+
+    raw_text = "\n\n".join(all_texts)
+    has_input = bool(raw_text) or bool(all_images)
 
     # 出力タイプ選択
     st.markdown("---")
@@ -114,20 +134,27 @@ def render_input_step():
 
     # 解析実行ボタン
     st.markdown("---")
-    if st.button("情報を解析する", type="primary", disabled=not raw_text,
+    if st.button("情報を解析する", type="primary", disabled=not has_input,
                  use_container_width=True):
         st.session_state.raw_text = raw_text
-        _run_extraction(raw_text)
+        st.session_state.uploaded_images = all_images
+        _run_extraction(raw_text, all_images)
 
 
-def _run_extraction(raw_text: str):
+def _run_extraction(raw_text: str, images: list = None):
     """ファクトシートから情報を抽出し、不足情報を検出する"""
     with st.spinner("Claude が情報を解析中..."):
         # Step 1: 構造化データ抽出
+        if not raw_text:
+            input_text = "（テキスト情報なし。添付画像から情報を読み取ってください。）"
+        else:
+            input_text = raw_text
+
         extraction_response = call_claude(
-            EXTRACTION_PROMPT.format(input_text=raw_text),
-            system_prompt="あなたはドバイ不動産データの構造化抽出の専門家です。",
+            EXTRACTION_PROMPT.format(input_text=input_text),
+            system_prompt="あなたはドバイ不動産データの構造化抽出の専門家です。画像が含まれる場合は画像内のテキストや情報も読み取って抽出してください。",
             temperature=0.2,
+            images=images if images else None,
         )
         extracted = extract_json_from_response(extraction_response)
 
@@ -445,7 +472,8 @@ def render_guide_page():
 ### 基本的な使い方
 
 1. **ファクトシートを入力**
-   - デベロッパーからのPDFファクトシートをアップロード、またはテキストを貼り付け
+   - 複数ファイルを同時にアップロード可能（PDF、画像、Word、テキスト）
+   - テキスト補足入力も併用可能
    - 出力タイプ（フルコピー、SNS用、メール用など）を選択
 
 2. **抽出情報を確認**

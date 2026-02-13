@@ -30,11 +30,21 @@ def get_client() -> anthropic.Anthropic:
 
 
 def call_claude(prompt: str, system_prompt: str = "", max_tokens: int = 4096,
-                temperature: float = 0.7) -> str:
-    """Claude APIを呼び出してテキスト応答を取得する"""
+                temperature: float = 0.7, images: list = None) -> str:
+    """Claude APIを呼び出してテキスト応答を取得する。
+    images: Claude Vision用の画像データdictのリスト（省略可）
+    """
     client = get_client()
 
-    messages = [{"role": "user", "content": prompt}]
+    # メッセージ組み立て（画像がある場合はマルチモーダル）
+    if images:
+        content = []
+        for img in images:
+            content.append(img)
+        content.append({"type": "text", "text": prompt})
+        messages = [{"role": "user", "content": content}]
+    else:
+        messages = [{"role": "user", "content": prompt}]
 
     kwargs = {
         "model": "claude-sonnet-4-20250514",
